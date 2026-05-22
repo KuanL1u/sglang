@@ -1,3 +1,4 @@
+import inspect
 from typing import Dict, List, Optional, Tuple, Type
 
 from sglang.srt.entrypoints.openai.protocol import ChatCompletionRequest
@@ -31,6 +32,7 @@ class BaseReasoningFormatDetector:
         previous_content: str = "",
         thinks_internally: bool = False,
         reasoning_default: str = "always",
+        force_nonempty_content: bool = False,
     ):
         self.think_start_token = think_start_token
         self.think_end_token = think_end_token
@@ -41,6 +43,13 @@ class BaseReasoningFormatDetector:
         self.stream_reasoning = stream_reasoning
         self.thinks_internally = thinks_internally
         self.reasoning_default = reasoning_default
+        # When True, if a one-shot parse would return reasoning_text but no
+        # normal_text (e.g. the model emitted EOS while still inside an
+        # unclosed <think> block — observed under speculative decoding / MTP),
+        # swap the buffers so the OpenAI-compatible response surfaces the
+        # reasoning as `content` instead of returning empty `content`.
+        # See https://github.com/sgl-project/sglang/issues/26039.
+        self._force_nonempty_content = force_nonempty_content
 
         self._buffer = ""
         self.stripped_think_start = False
@@ -58,6 +67,20 @@ class BaseReasoningFormatDetector:
             self._in_reasoning = True
         if self.think_end_token in self.previous_content:
             self._in_reasoning = False
+
+    def _maybe_force_nonempty_content(
+        self, ret: StreamingParseResult
+    ) -> StreamingParseResult:
+        """If enabled and normal_text is empty but reasoning_text is not,
+        swap so callers always receive non-empty `content`.
+        """
+        if (
+            self._force_nonempty_content
+            and not ret.normal_text
+            and ret.reasoning_text
+        ):
+            ret.normal_text, ret.reasoning_text = ret.reasoning_text, ret.normal_text
+        return ret
 
     def detect_and_parse(self, text: str) -> StreamingParseResult:
         """
@@ -90,11 +113,21 @@ class BaseReasoningFormatDetector:
                 reasoning_text = processed_text[:tool_idx]
                 # Preserve tool_start_token in normal text
                 normal_text = processed_text[tool_idx:]
-                return StreamingParseResult(
-                    normal_text=normal_text, reasoning_text=reasoning_text
+                return self._maybe_force_nonempty_content(
+                    StreamingParseResult(
+                        normal_text=normal_text, reasoning_text=reasoning_text
+                    )
                 )
-            # Assume reasoning was truncated before end token
-            return StreamingParseResult(reasoning_text=processed_text)
+            # Assume reasoning was truncated before end token. This is the
+            # path hit by issue #26039: under MTP / speculative decoding the
+            # draft model can predict EOS while still inside the <think>
+            # block and the target verifier accepts it, so the output never
+            # contains </think>. Without _force_nonempty_content, this would
+            # return reasoning_text with empty normal_text, causing the
+            # OpenAI-compatible response to have `content=""`.
+            return self._maybe_force_nonempty_content(
+                StreamingParseResult(reasoning_text=processed_text)
+            )
 
         # Extract reasoning content
         if self.think_end_token in processed_text:
@@ -102,8 +135,10 @@ class BaseReasoningFormatDetector:
             reasoning_text = splits[0]
             normal_text = splits[1]
 
-            return StreamingParseResult(
-                normal_text=normal_text, reasoning_text=reasoning_text
+            return self._maybe_force_nonempty_content(
+                StreamingParseResult(
+                    normal_text=normal_text, reasoning_text=reasoning_text
+                )
             )
         else:
             # think_end_token is in self.previous_content for continue_final_message=True case
@@ -244,6 +279,7 @@ class Qwen3Detector(BaseReasoningFormatDetector):
         force_reasoning: bool = False,
         continue_final_message: bool = False,
         previous_content: str = "",
+        force_nonempty_content: bool = False,
     ):
         think_excluded_tokens = [
             "<tool_call>",
@@ -261,6 +297,7 @@ class Qwen3Detector(BaseReasoningFormatDetector):
             previous_content=previous_content,
             thinks_internally=True,
             reasoning_default="enable_thinking",
+            force_nonempty_content=force_nonempty_content,
         )
 
 
@@ -487,14 +524,8 @@ class Nemotron3Detector(BaseReasoningFormatDetector):
             continue_final_message=continue_final_message,
             previous_content=previous_content,
             reasoning_default="enable_thinking",
+            force_nonempty_content=force_nonempty_content,
         )
-        self._force_nonempty_content = force_nonempty_content
-
-    def detect_and_parse(self, text: str) -> StreamingParseResult:
-        ret = super().detect_and_parse(text)
-        if self._force_nonempty_content and not ret.normal_text:
-            ret.normal_text, ret.reasoning_text = ret.reasoning_text, ret.normal_text
-        return ret
 
 
 class MistralDetector(BaseReasoningFormatDetector):
@@ -597,6 +628,41 @@ class _PoolsideV1Detector(Qwen3Detector):
         self.reasoning_default = "explicit_enable_thinking"
 
 
+def _detector_accepts_force_nonempty_content(detector_class: type) -> bool:
+    """Return True if the detector_class can accept force_nonempty_content.
+
+    Walks the MRO and inspects each __init__ signature. A class is
+    considered to accept the kwarg if it (a) declares it explicitly, or
+    (b) declares a **kwargs catch-all AND a parent in its MRO declares
+    the kwarg explicitly. This avoids passing an unknown kwarg to legacy
+    detectors that have not opted in.
+    """
+    saw_var_keyword_only = False
+    for cls in detector_class.__mro__:
+        if cls is object:
+            break
+        init = cls.__dict__.get("__init__")
+        if init is None:
+            continue
+        try:
+            params = inspect.signature(init).parameters
+        except (TypeError, ValueError):
+            continue
+        if "force_nonempty_content" in params:
+            return True
+        has_var_kw = any(
+            p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+        )
+        if has_var_kw:
+            saw_var_keyword_only = True
+            # Keep walking the MRO; a parent may declare the kwarg.
+            continue
+        # If this class neither accepts the kwarg nor forwards **kwargs,
+        # it will swallow / reject it. Stop here.
+        return False
+    return saw_var_keyword_only
+
+
 class ReasoningParser:
     """
     Parser that handles both streaming and non-streaming scenarios for extracting
@@ -669,7 +735,19 @@ class ReasoningParser:
 
         chat_template_kwargs = getattr(request, "chat_template_kwargs", None) or {}
         if chat_template_kwargs.get("force_nonempty_content") is True:
-            kwargs["force_nonempty_content"] = True
+            # Opt-in across all detectors (previously only honored by
+            # Nemotron3Detector). Mitigates issue #26039 where speculative
+            # decoding / MTP can finish generation inside an unclosed
+            # <think> block, leaving `content` empty.
+            #
+            # Only pass the kwarg if the selected detector class (or any
+            # class in its MRO up to BaseReasoningFormatDetector) accepts
+            # it. Classes that delegate via **kwargs are treated as
+            # accepting it, since the base class now defines it. This keeps
+            # the flag a no-op for detectors that haven't opted in, rather
+            # than raising TypeError.
+            if _detector_accepts_force_nonempty_content(detector_class):
+                kwargs["force_nonempty_content"] = True
 
         self.detector = detector_class(**kwargs)
 

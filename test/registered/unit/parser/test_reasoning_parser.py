@@ -1393,6 +1393,75 @@ class TestReasoningParserAdvanced(CustomTestCase):
         parser = ReasoningParser("nemotron_3", request=request)
         self.assertTrue(parser.detector._force_nonempty_content)
 
+    def test_force_nonempty_content_deepseek_v4_mtp_eos(self):
+        """Regression test for https://github.com/sgl-project/sglang/issues/26039
+
+        Under MTP/EAGLE speculative decoding the draft model can predict EOS
+        while still inside an unclosed <think> block and the target verifier
+        can accept it. The resulting output has reasoning but no </think>, so
+        the parser would previously return reasoning_text with empty
+        normal_text and the OpenAI response would have `content=""`.
+        With force_nonempty_content=True via chat_template_kwargs the parser
+        should surface the reasoning text as content for any detector.
+        """
+        from sglang.srt.entrypoints.openai.protocol import (
+            ChatCompletionMessageUserParam,
+            ChatCompletionRequest,
+        )
+
+        request = ChatCompletionRequest(
+            model="test",
+            messages=[
+                ChatCompletionMessageUserParam(role="user", content="Hi"),
+            ],
+            chat_template_kwargs={
+                "thinking": True,
+                "force_nonempty_content": True,
+            },
+        )
+        parser = ReasoningParser(
+            "deepseek-v4", request=request, force_reasoning=True
+        )
+        self.assertTrue(parser.detector._force_nonempty_content)
+
+        # Simulate EOS-inside-<think>: model emits opening <think> + thoughts,
+        # then hits EOS without ever producing </think>.
+        truncated = "<think>The answer is probably B because..."
+        reasoning_text, normal_text = parser.parse_non_stream(truncated)
+        # With the fix, reasoning is surfaced as content so the OpenAI
+        # response has non-empty `content`.
+        self.assertEqual(reasoning_text, "")
+        self.assertEqual(normal_text, "The answer is probably B because...")
+
+    def test_force_nonempty_content_disabled_preserves_legacy_behavior(self):
+        """When the flag is not set, an EOS-inside-<think> output still ends
+        up entirely in reasoning_text — preserving prior behavior so this
+        change is strictly opt-in and cannot regress existing deployments.
+        """
+        from sglang.srt.entrypoints.openai.protocol import (
+            ChatCompletionMessageUserParam,
+            ChatCompletionRequest,
+        )
+
+        request = ChatCompletionRequest(
+            model="test",
+            messages=[
+                ChatCompletionMessageUserParam(role="user", content="Hi"),
+            ],
+            chat_template_kwargs={"thinking": True},
+        )
+        parser = ReasoningParser(
+            "deepseek-v4", request=request, force_reasoning=True
+        )
+        self.assertFalse(parser.detector._force_nonempty_content)
+
+        truncated = "<think>The answer is probably B because..."
+        reasoning_text, normal_text = parser.parse_non_stream(truncated)
+        self.assertEqual(reasoning_text, "The answer is probably B because...")
+        # Legacy (buggy) behavior: empty normal_text. We assert it here to
+        # document the prior behavior and confirm the opt-in nature of the fix.
+        self.assertIn(normal_text, ("", None))
+
 
 class TestContinueFinalMessage(CustomTestCase):
     """Test continue_final_message mode for BaseReasoningFormatDetector."""
