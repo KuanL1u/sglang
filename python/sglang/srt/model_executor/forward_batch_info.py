@@ -22,7 +22,8 @@ ScheduleBatch -> ForwardBatch
   It contains high-level scheduling data. Most of the data is on the CPU.
 - ForwardBatch is managed by `model_runner.py::ModelRunner`.
   It contains low-level tensor data. Most of the data consists of GPU tensors.
-  It is constructed directly from a ScheduleBatch by `ForwardBatch.init_new`.
+  It is constructed by `ForwardBatch.from_schedule_batch` followed by
+  `ForwardBatch.attach_runtime`.
 """
 
 from __future__ import annotations
@@ -429,17 +430,6 @@ class ForwardBatch(ForwardBatchDeepSeekMHAMixin):
 
     # For dumper: request IDs for cross-step sequence tracking
     rids: Optional[List[str]] = None
-
-    @classmethod
-    def init_new(
-        cls,
-        batch: ScheduleBatch,
-        model_runner: ModelRunner,
-    ):
-        """Compose snapshot + runtime attach."""
-        fb = cls.from_schedule_batch(batch)
-        fb.attach_runtime(batch, model_runner)
-        return fb
 
     @classmethod
     def from_schedule_batch(cls, batch: ScheduleBatch) -> "ForwardBatch":

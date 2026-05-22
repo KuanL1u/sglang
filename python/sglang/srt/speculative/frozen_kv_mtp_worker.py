@@ -392,7 +392,8 @@ class FrozenKVMTPWorker(TpModelWorker):
 
         try:
             batch.seq_lens_cpu_cache = seq_lens_cpu
-            forward_batch = ForwardBatch.init_new(batch, self.draft_model_runner)
+            forward_batch = ForwardBatch.from_schedule_batch(batch)
+            forward_batch.attach_runtime(batch, self.draft_model_runner)
             forward_batch.return_logprob = False
             if mm_input_embeds is not None:
                 forward_batch.mm_input_embeds = mm_input_embeds
@@ -594,7 +595,9 @@ class FrozenKVMTPWorker(TpModelWorker):
         batch.seq_lens_sum = torch.sum(batch.seq_lens).item()
         batch.return_hidden_states = False
 
-        forward_batch = ForwardBatch.init_new(batch, self.draft_model_runner)
+        forward_batch = ForwardBatch.from_schedule_batch(batch)
+
+        forward_batch.attach_runtime(batch, self.draft_model_runner)
         assert forward_batch.capture_hidden_mode == CaptureHiddenMode.LAST
         self._set_positions(forward_batch)
         self._expand_for_topk_draft(forward_batch)

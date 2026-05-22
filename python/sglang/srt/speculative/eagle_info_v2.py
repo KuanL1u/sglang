@@ -209,7 +209,8 @@ class EagleDraftInputV2Mixin:
         )
         self.positions = batch.seq_lens.repeat_interleave(topk, dim=0)
         batch.capture_hidden_mode = capture_mode
-        forward_batch = ForwardBatch.init_new(batch, draft_model_runner)
+        forward_batch = ForwardBatch.from_schedule_batch(batch)
+        forward_batch.attach_runtime(batch, draft_model_runner)
         can_cuda_graph = cuda_graph_runner and cuda_graph_runner.can_run(forward_batch)
         return forward_batch, can_cuda_graph
 
@@ -243,7 +244,8 @@ class EagleDraftInputV2Mixin:
             else ForwardMode.DRAFT_EXTEND_V2
         )
         batch.capture_hidden_mode = capture_mode
-        forward_batch = ForwardBatch.init_new(batch, draft_model_runner)
+        forward_batch = ForwardBatch.from_schedule_batch(batch)
+        forward_batch.attach_runtime(batch, draft_model_runner)
         can_cuda_graph = cuda_graph_runner and cuda_graph_runner.can_run(forward_batch)
         if not batch.forward_mode.is_idle() and not can_cuda_graph:
             draft_model_runner.attn_backend.init_forward_metadata(forward_batch)
@@ -295,7 +297,8 @@ class EagleVerifyInputV2Mixin:
             else CaptureHiddenMode.FULL
         )
         batch.capture_hidden_mode = capture_mode
-        verify_forward_batch = ForwardBatch.init_new(batch, target_worker.model_runner)
+        verify_forward_batch = ForwardBatch.from_schedule_batch(batch)
+        verify_forward_batch.attach_runtime(batch, target_worker.model_runner)
 
         # Run attention backend plan and cuda graph preparation
         can_run_cuda_graph = bool(

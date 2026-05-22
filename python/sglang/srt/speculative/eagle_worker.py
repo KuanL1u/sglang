@@ -761,7 +761,8 @@ class EAGLEWorker(TpModelWorker):
         batch.return_hidden_states = False
 
         # Get forward batch
-        forward_batch = ForwardBatch.init_new(batch, self.draft_model_runner)
+        forward_batch = ForwardBatch.from_schedule_batch(batch)
+        forward_batch.attach_runtime(batch, self.draft_model_runner)
         assert forward_batch.capture_hidden_mode == draft_capture_mode
         can_cuda_graph = self.cuda_graph_runner and self.cuda_graph_runner.can_run(
             forward_batch
@@ -1121,7 +1122,8 @@ class EAGLEWorker(TpModelWorker):
         )
         batch.spec_info.capture_hidden_mode = capture_mode
         batch.seq_lens_cpu_cache = seq_lens_cpu
-        forward_batch = ForwardBatch.init_new(batch, self.draft_model_runner)
+        forward_batch = ForwardBatch.from_schedule_batch(batch)
+        forward_batch.attach_runtime(batch, self.draft_model_runner)
         forward_batch.return_logprob = False
         if mm_input_embeds is not None:
             forward_batch.mm_input_embeds = mm_input_embeds
@@ -1182,7 +1184,8 @@ class EAGLEWorker(TpModelWorker):
         # default (LAST); override here so ForwardBatch.init_new picks up the
         # correct mode (NULL for STANDALONE).
         draft_extend_input.capture_hidden_mode = draft_extend_capture_mode
-        forward_batch = ForwardBatch.init_new(batch, self.draft_model_runner)
+        forward_batch = ForwardBatch.from_schedule_batch(batch)
+        forward_batch.attach_runtime(batch, self.draft_model_runner)
         assert forward_batch.capture_hidden_mode == draft_extend_capture_mode
         if forward_batch.seq_lens_cpu is not None:
             forward_batch.seq_lens_sum = forward_batch.seq_lens_cpu.sum().item()

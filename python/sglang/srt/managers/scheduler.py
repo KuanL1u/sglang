@@ -2843,7 +2843,7 @@ class Scheduler(
         if self.is_generation:
             if self.enable_overlap:
                 # Self-gates on batch.spec_info.future_indices; non-spec_v2
-                # no-ops (ForwardBatch.init_new lazily computes the sum).
+                # no-ops (ForwardBatch.from_schedule_batch lazily computes the sum).
                 self.future_map.resolve_seq_lens_cpu(batch)
 
                 with self._overlap_forward_isolation(batch):

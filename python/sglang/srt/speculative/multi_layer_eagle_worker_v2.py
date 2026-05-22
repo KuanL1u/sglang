@@ -405,7 +405,8 @@ class MultiLayerEagleDraftWorker(BaseDraftWorker):
         # Run forward
         batch.capture_hidden_mode = draft_capture_hidden_mode
         batch.return_hidden_states_before_norm = True
-        forward_batch = ForwardBatch.init_new(batch, self.draft_runner_list[0])
+        forward_batch = ForwardBatch.from_schedule_batch(batch)
+        forward_batch.attach_runtime(batch, self.draft_runner_list[0])
 
         # Construct input_ids
         if not batch.forward_mode.is_idle():

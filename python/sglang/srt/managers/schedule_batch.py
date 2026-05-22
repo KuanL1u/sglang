@@ -28,7 +28,8 @@ ScheduleBatch -> ForwardBatch
   It contains high-level scheduling data. Most of the data is on the CPU.
 - ForwardBatch is managed by `model_runner.py::ModelRunner`.
   It contains low-level tensor data. Most of the data consists of GPU tensors.
-  It is constructed directly from a ScheduleBatch by `ForwardBatch.init_new`.
+  It is constructed by `ForwardBatch.from_schedule_batch` followed by
+  `ForwardBatch.attach_runtime`.
 """
 
 import copy
@@ -1527,7 +1528,7 @@ class ScheduleBatch(ScheduleBatchDisaggregationDecodeMixin):
     split_forward_count: int = 1
     split_forward_batch: ForwardBatch = None
 
-    # One-shot per-forward overrides; init_new consumes and resets.
+    # One-shot per-forward overrides; from_schedule_batch consumes and resets.
     seq_lens_cpu_cache: torch.Tensor = None
     capture_hidden_mode: Optional[CaptureHiddenMode] = None
     return_hidden_states_before_norm: bool = False
@@ -2420,7 +2421,7 @@ class ScheduleBatch(ScheduleBatchDisaggregationDecodeMixin):
             self.seq_lens.add_(1)
             self.seq_lens_cpu.add_(1)
             self.orig_seq_lens.add_(1)
-        # Sum is recomputed lazily by ForwardBatch.init_new.
+        # Sum is recomputed lazily by ForwardBatch.from_schedule_batch.
         self.seq_lens_sum = None
 
         if self.hisparse_coordinator is not None:
@@ -2492,7 +2493,7 @@ class ScheduleBatch(ScheduleBatchDisaggregationDecodeMixin):
         self.seq_lens_cpu = self.seq_lens_cpu[keep_indices]
         self.orig_seq_lens = self.orig_seq_lens[keep_indices_device]
         self.out_cache_loc = None
-        # Sum is recomputed lazily by ForwardBatch.init_new.
+        # Sum is recomputed lazily by ForwardBatch.from_schedule_batch.
         self.seq_lens_sum = None
 
         if self.input_ids is not None:
@@ -2544,7 +2545,7 @@ class ScheduleBatch(ScheduleBatchDisaggregationDecodeMixin):
         self.seq_lens_cpu = torch.cat([self.seq_lens_cpu, other.seq_lens_cpu])
         self.orig_seq_lens = torch.cat([self.orig_seq_lens, other.orig_seq_lens])
         self.out_cache_loc = None
-        # Sum is recomputed lazily by ForwardBatch.init_new.
+        # Sum is recomputed lazily by ForwardBatch.from_schedule_batch.
         self.seq_lens_sum = None
         if self.input_ids is not None:
             self.input_ids = torch.cat([self.input_ids, other.input_ids])

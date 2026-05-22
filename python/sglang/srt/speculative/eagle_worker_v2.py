@@ -569,7 +569,8 @@ class EagleDraftWorker(BaseDraftWorker):
             else CaptureHiddenMode.LAST
         )
         batch.capture_hidden_mode = capture_hidden_mode
-        forward_batch = ForwardBatch.init_new(batch, self.draft_runner)
+        forward_batch = ForwardBatch.from_schedule_batch(batch)
+        forward_batch.attach_runtime(batch, self.draft_runner)
         forward_batch.return_logprob = False
         if mm_input_embeds is not None:
             forward_batch.mm_input_embeds = mm_input_embeds

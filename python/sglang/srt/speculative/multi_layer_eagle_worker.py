@@ -414,7 +414,8 @@ class MultiLayerEagleWorker(TpModelWorker):
         batch.return_hidden_states = False
 
         # Get forward batch
-        forward_batch = ForwardBatch.init_new(batch, self.mtp_model_runner(0))
+        forward_batch = ForwardBatch.from_schedule_batch(batch)
+        forward_batch.attach_runtime(batch, self.mtp_model_runner(0))
         assert forward_batch.capture_hidden_mode == draft_capture_mode
         forward_batch.can_run_dp_cuda_graph = False
         forward_batch.return_hidden_states_before_norm = True
@@ -660,7 +661,8 @@ class MultiLayerEagleWorker(TpModelWorker):
         )
         batch.spec_info.capture_hidden_mode = capture_mode
         batch.seq_lens_cpu_cache = seq_lens_cpu
-        forward_batch = ForwardBatch.init_new(batch, self.mtp_model_runner(0))
+        forward_batch = ForwardBatch.from_schedule_batch(batch)
+        forward_batch.attach_runtime(batch, self.mtp_model_runner(0))
         forward_batch.return_logprob = False
         forward_batch.return_hidden_states_before_norm = True
         topk_p_list = []
@@ -738,7 +740,8 @@ class MultiLayerEagleWorker(TpModelWorker):
 
         batch.return_hidden_states = False
         draft_extend_input.capture_hidden_mode = draft_extend_capture_mode
-        forward_batch = ForwardBatch.init_new(batch, self.mtp_model_runner(0))
+        forward_batch = ForwardBatch.from_schedule_batch(batch)
+        forward_batch.attach_runtime(batch, self.mtp_model_runner(0))
         assert forward_batch.capture_hidden_mode == draft_extend_capture_mode
         forward_batch.return_hidden_states_before_norm = True
         if forward_batch.seq_lens_cpu is not None:
